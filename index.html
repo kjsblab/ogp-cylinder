@@ -171,9 +171,16 @@
         <label>Cylinder Type</label><select id="type">${opts}</select>
         ${curMode() === 'checkout' ? `
         <label>Name</label><input id="name" value="${localStorage.getItem('lastName') || ''}">
-        <label>Company</label><select id="companySel" onchange="toggleOther()">${coOpts}</select>
-        <input id="companyOther" placeholder="Type company name" style="margin-top:8px;display:${!coIsList && lastCo ? 'block' : 'none'}" value="${!coIsList ? lastCo : ''}">
-        <button class="out" onclick="doOut('${r.barcode}')">CHECK OUT (to client)</button>` : `
+        <label>Tap company to CHECK OUT</label>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:4px">
+          ${COMPANIES.filter(c => c !== 'Others').map(c => `<button type="button" class="out" style="margin-top:0;padding:16px"
+             onclick="doOut('${r.barcode}','${c}')">${c}</button>`).join('')}
+          <button type="button" class="grey" style="margin-top:0;padding:16px" onclick="showOther()">Others…</button>
+        </div>
+        <div id="otherBox" style="display:none">
+          <input id="companyOther" placeholder="Type company name" style="margin-top:10px">
+          <button class="out" onclick="doOut('${r.barcode}', val('companyOther'))">CHECK OUT</button>
+        </div>` : `
         <label>Refill company</label>
         <div class="row" style="margin-top:4px">
           ${REFILL_COS.map(c => `<button type="button" class="rbtn" data-co="${c}" onclick="pickRefill('${c}')"
@@ -184,13 +191,18 @@
     }
   }
 
-  function doOut(code) {
-    const sel = val('companySel');
-    const company = sel === 'Others' ? val('companyOther') : sel;
+  function doOut(code, company) {
+    company = (company || '').trim();
     const rec = { barcode: code, type: val('type'), name: val('name'), company: company };
-    if (!rec.name || !rec.company) return showMsg(sel === 'Others' ? 'Please type the company name.' : 'Please fill Name and Company.', false);
-    try { localStorage.setItem('lastName', rec.name); localStorage.setItem('lastCompany', rec.company); } catch (e) {}
+    if (!rec.name) return showMsg('Please fill in Name first.', false);
+    if (!rec.company) return showMsg('Please type the company name.', false);
+    try { localStorage.setItem('lastName', rec.name); } catch (e) {}
     api({ action: 'checkOut', rec: rec }, done, err);
+  }
+
+  function showOther() {
+    document.getElementById('otherBox').style.display = 'block';
+    document.getElementById('companyOther').focus();
   }
 
   // ---- Mode: CHECK OUT or REFILL (stays until changed) ----
