@@ -27,6 +27,7 @@
 </head>
 <body>
 <h2>OGP Cylinder Log</h2>
+<div class="row" id="modeBar" style="margin-bottom:10px"></div>
 <div id="reader"></div>
 
 <div class="card">
@@ -168,15 +169,17 @@
         <span class="badge in">IN STORE</span>
         <p><b>${r.barcode}</b>${r.raw && r.raw !== r.barcode ? `<br><small style="color:#888;word-break:break-all">Scanned: ${r.raw}</small>` : ''}</p>
         <label>Cylinder Type</label><select id="type">${opts}</select>
+        ${curMode() === 'checkout' ? `
         <label>Name</label><input id="name" value="${localStorage.getItem('lastName') || ''}">
         <label>Company</label><select id="companySel" onchange="toggleOther()">${coOpts}</select>
         <input id="companyOther" placeholder="Type company name" style="margin-top:8px;display:${!coIsList && lastCo ? 'block' : 'none'}" value="${!coIsList ? lastCo : ''}">
-        <button class="out" onclick="doOut('${r.barcode}')">CHECK OUT (to client)</button>
-        <hr style="margin:18px 0;border:0;border-top:1px dashed #bbb">
+        <button class="out" onclick="doOut('${r.barcode}')">CHECK OUT (to client)</button>` : `
         <label>Refill company</label>
-        <input id="refillCo" list="refillList" placeholder="Key in refill company" value="${localStorage.getItem('lastRefillCo') || ''}">
-        <datalist id="refillList">${refillCos().map(c => `<option value="${c}">`).join('')}</datalist>
-        <button style="background:#2e75b6" onclick="doRefillSend('${r.barcode}')">SEND FOR REFILL</button>
+        <div class="row" style="margin-top:4px">
+          ${REFILL_COS.map(c => `<button type="button" class="rbtn" data-co="${c}" onclick="pickRefill('${c}')"
+             style="flex:1;margin-top:0;padding:12px;background:${c === curRefill() ? '#2e75b6' : '#d0d7e1'};color:${c === curRefill() ? '#fff' : '#333'}">${c}</button>`).join('')}
+        </div>
+        <button style="background:#2e75b6" onclick="doRefillSend('${r.barcode}')">SEND FOR REFILL</button>`}
         <button class="grey" onclick="reset()">Cancel</button>`;
     }
   }
@@ -190,18 +193,47 @@
     api({ action: 'checkOut', rec: rec }, done, err);
   }
 
-  function refillCos() {
-    try { return JSON.parse(localStorage.getItem('refillCos') || '[]'); } catch (e) { return []; }
+  // ---- Mode: CHECK OUT or REFILL (stays until changed) ----
+  let mode = null;
+  function curMode() {
+    if (mode) return mode;
+    try { mode = localStorage.getItem('mode'); } catch (e) {}
+    if (mode !== 'refill') mode = 'checkout';
+    return mode;
+  }
+  function setMode(m) {
+    mode = m;
+    try { localStorage.setItem('mode', m); } catch (e) {}
+    renderModeBar();
+    reset();
+  }
+  function renderModeBar() {
+    const m = curMode();
+    const btn = (key, label, color) => `<button type="button" onclick="setMode('${key}')"
+      style="flex:1;margin-top:0;padding:14px;font-weight:bold;background:${m === key ? color : '#d0d7e1'};color:${m === key ? '#fff' : '#333'}">${label}</button>`;
+    document.getElementById('modeBar').innerHTML = btn('checkout', 'CHECK OUT', '#c55a11') + btn('refill', 'REFILL', '#2e75b6');
+  }
+
+  const REFILL_COS = ['Atlantic', 'Drager'];
+  let refillChoice = null;
+  function curRefill() {
+    if (refillChoice) return refillChoice;
+    try { refillChoice = localStorage.getItem('refillCo'); } catch (e) {}
+    if (!REFILL_COS.includes(refillChoice)) refillChoice = REFILL_COS[0];
+    return refillChoice;
+  }
+  function pickRefill(c) {
+    refillChoice = c;
+    try { localStorage.setItem('refillCo', c); } catch (e) {}
+    document.querySelectorAll('.rbtn').forEach(b => {
+      const on = b.dataset.co === c;
+      b.style.background = on ? '#2e75b6' : '#d0d7e1';
+      b.style.color = on ? '#fff' : '#333';
+    });
   }
 
   function doRefillSend(code) {
-    const co = val('refillCo');
-    if (!co) return showMsg('Please key in the refill company.', false);
-    try {
-      localStorage.setItem('lastRefillCo', co);
-      const list = refillCos().filter(c => c !== co); list.unshift(co);
-      localStorage.setItem('refillCos', JSON.stringify(list.slice(0, 10)));
-    } catch (e) {}
+    const co = curRefill();
     api({ action: 'sendRefill', rec: { barcode: code, type: val('type'), company: co } }, done, err);
   }
 
@@ -240,6 +272,7 @@
     setTimeout(() => m.style.display = 'none', 4000);
   }
 
+  renderModeBar();
   startScanner();
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 </script>
