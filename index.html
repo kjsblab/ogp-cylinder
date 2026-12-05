@@ -54,7 +54,7 @@
   async function startScanner() {
     const box = document.getElementById('reader');
     box.innerHTML = '<video id="vid" playsinline muted autoplay style="width:100%;display:block;background:#000"></video>' +
-      '<div style="text-align:center;color:#666;font-size:13px;padding:6px">Hold 10-15 cm from the code, avoid glare</div>';
+      '<div id="scanStatus" style="text-align:center;color:#666;font-size:13px;padding:6px">Starting scanner...</div>';
     video = document.getElementById('vid');
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
@@ -74,26 +74,53 @@
         if (sup.includes('data_matrix')) detector = new BarcodeDetector({ formats: FORMATS });
       }
     } catch (e) {}
-    // 2) fallback for iPhone / PC: ZXing engine
+    // 2) fallback for iPhone / PC / Samsung Internet: ZXing engine (try several CDN paths)
     if (!detector) {
-      try {
-        const m = await import('https://cdn.jsdelivr.net/npm/barcode-detector@2/+esm');
-        detector = new m.BarcodeDetector({ formats: FORMATS });
-      } catch (e) {
-        return showMsg('Scanner failed to load - check internet, or use manual entry', false);
+      const urls = [
+        'https://cdn.jsdelivr.net/npm/barcode-detector@2/dist/es/pure.min.js',
+        'https://cdn.jsdelivr.net/npm/barcode-detector@2/+esm',
+        'https://unpkg.com/barcode-detector@2/dist/es/pure.min.js'
+      ];
+      for (const u of urls) {
+        try {
+          const m = await import(u);
+          const BD = m.BarcodeDetector || (m.default && m.default.BarcodeDetector) || m.default;
+          detector = new BD({ formats: FORMATS });
+          engine = 'ZXing';
+          break;
+        } catch (e) { lastErr = e; }
+      }
+      if (!detector) {
+        setStatus('Scanner failed to load: ' + (lastErr && lastErr.message) + ' - use manual entry', true);
+        return;
       }
     }
+    setStatus('Ready (' + engine + ') - hold 10-15 cm from the code, avoid glare');
     scanLoop();
+  }
+
+  let engine = 'built-in', lastErr = null, scanCount = 0;
+  const canvas = document.createElement('canvas');
+  function setStatus(t, bad) {
+    const s = document.getElementById('scanStatus');
+    if (s) { s.textContent = t; s.style.color = bad ? '#c00' : '#666'; }
   }
 
   async function scanLoop() {
     if (!busy && video && video.readyState >= 2) {
       try {
-        const res = await detector.detect(video);
+        // grab the current frame onto a canvas (works on more browsers than passing the video)
+        const w = video.videoWidth, hh = video.videoHeight;
+        if (w && hh) {
+          canvas.width = w; canvas.height = hh;
+          canvas.getContext('2d').drawImage(video, 0, 0, w, hh);
+        }
+        const res = await detector.detect(w && hh ? canvas : video);
+        if (++scanCount % 20 === 0 && !(res && res.length)) setStatus('Scanning... (' + engine + ') move closer / tilt to avoid glare');
         if (res && res.length) handleScan(res[0].rawValue);
-      } catch (e) {}
+      } catch (e) { setStatus('Scan error: ' + e.message, true); }
     }
-    setTimeout(scanLoop, 250);
+    setTimeout(scanLoop, 300);
   }
 
   function handleScan(code) {
