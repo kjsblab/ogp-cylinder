@@ -151,6 +151,12 @@
         <small style="color:#888">Change if someone else is returning it</small>
         <button class="in" onclick="doIn('${r.barcode}')">CHECK IN (Return)</button>
         <button class="grey" onclick="reset()">Cancel</button>`;
+    } else if (r.status === 'REFILL') {
+      p.innerHTML = `
+        <span class="badge" style="background:#2e75b6">AT REFILL</span>
+        <p><b>${r.barcode}</b> – ${r.type}<br>Refill company: ${r.refillCo}<br>Sent: ${r.sent}</p>
+        <button class="in" onclick="doRefillBack('${r.barcode}')">RECEIVED FROM REFILL</button>
+        <button class="grey" onclick="reset()">Cancel</button>`;
     } else {
       const types = (r.type && !TYPES.includes(r.type)) ? [r.type, ...TYPES] : TYPES;
       const lastCo = localStorage.getItem('lastCompany') || '';
@@ -165,7 +171,12 @@
         <label>Name</label><input id="name" value="${localStorage.getItem('lastName') || ''}">
         <label>Company</label><select id="companySel" onchange="toggleOther()">${coOpts}</select>
         <input id="companyOther" placeholder="Type company name" style="margin-top:8px;display:${!coIsList && lastCo ? 'block' : 'none'}" value="${!coIsList ? lastCo : ''}">
-        <button class="out" onclick="doOut('${r.barcode}')">CHECK OUT</button>
+        <button class="out" onclick="doOut('${r.barcode}')">CHECK OUT (to client)</button>
+        <hr style="margin:18px 0;border:0;border-top:1px dashed #bbb">
+        <label>Refill company</label>
+        <input id="refillCo" list="refillList" placeholder="Key in refill company" value="${localStorage.getItem('lastRefillCo') || ''}">
+        <datalist id="refillList">${refillCos().map(c => `<option value="${c}">`).join('')}</datalist>
+        <button style="background:#2e75b6" onclick="doRefillSend('${r.barcode}')">SEND FOR REFILL</button>
         <button class="grey" onclick="reset()">Cancel</button>`;
     }
   }
@@ -177,6 +188,25 @@
     if (!rec.name || !rec.company) return showMsg(sel === 'Others' ? 'Please type the company name.' : 'Please fill Name and Company.', false);
     try { localStorage.setItem('lastName', rec.name); localStorage.setItem('lastCompany', rec.company); } catch (e) {}
     api({ action: 'checkOut', rec: rec }, done, err);
+  }
+
+  function refillCos() {
+    try { return JSON.parse(localStorage.getItem('refillCos') || '[]'); } catch (e) { return []; }
+  }
+
+  function doRefillSend(code) {
+    const co = val('refillCo');
+    if (!co) return showMsg('Please key in the refill company.', false);
+    try {
+      localStorage.setItem('lastRefillCo', co);
+      const list = refillCos().filter(c => c !== co); list.unshift(co);
+      localStorage.setItem('refillCos', JSON.stringify(list.slice(0, 10)));
+    } catch (e) {}
+    api({ action: 'sendRefill', rec: { barcode: code, type: val('type'), company: co } }, done, err);
+  }
+
+  function doRefillBack(code) {
+    api({ action: 'receiveRefill', barcode: code }, done, err);
   }
 
   function doIn(code) {
