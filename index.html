@@ -131,13 +131,45 @@
     setTimeout(scanLoop, 300);
   }
 
+  // ---------- Local status cache (instant scans) ----------
+  let ST = null, saveSeq = 0;
+  function loadStatus() {
+    const seq = saveSeq;
+    // ignore a refresh that started before a newer local change (would be stale)
+    api({ action: 'status' }, d => { if (seq === saveSeq && !pending) ST = d; }, () => {});
+  }
+  function typeFromDraeger(raw) {
+    const f = raw.replace(/#$/, '').split(';');
+    if (f.length < 10) return '';
+    const vol = f[8].replace(',', '.').trim(), bar = f[9].trim();
+    return (vol && bar) ? vol + 'L ' + bar + 'bar Air' : '';
+  }
+  function localLookup(raw) {
+    raw = String(raw).trim();
+    let id, type = '';
+    if (ST.master[raw]) { id = ST.master[raw][0]; type = ST.master[raw][1]; }
+    else { const hit = raw.match(/[A-Z]{2,5}-\d{3,5}/); id = hit ? hit[0] : raw; type = typeFromDraeger(raw); }
+    if (ST.open[id]) return ST.open[id];
+    return { status: 'IN', barcode: id, raw: raw, type: type || ST.types[id] || '' };
+  }
+  function setLocal(id, rec) {
+    saveSeq++;
+    if (!ST) return;
+    if (rec) ST.open[id] = rec; else delete ST.open[id];
+  }
+  function nowText() {
+    const d = new Date(), p = n => String(n).padStart(2, '0');
+    return p(d.getDate()) + '/' + p(d.getMonth() + 1) + '/' + d.getFullYear() + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
+  }
+
   function handleScan(code) {
     code = (code || '').trim();
     if (!code || busy) return;
     busy = true;
     if (navigator.vibrate) navigator.vibrate(100);
     try { scanner.pause(true); } catch (e) {}
-    api({ action: 'lookup', code: code }, showPanel, err);
+    if (ST) showPanel(localLookup(code));
+    else api({ action: 'lookup', code: code }, showPanel, err);
   }
 
   function showPanel(r) {
@@ -199,7 +231,7 @@
     showMsg('⏳ Saving ' + label + '...' + (pending > 1 ? ' (' + pending + ' in queue)' : ''), true);
     api(payload,
       m => { pending--; showMsg('✔ ' + m, true); },
-      e => { pending--; showMsg('✖ NOT SAVED ' + label + ': ' + (e.message || e), false); if (navigator.vibrate) navigator.vibrate([200, 100, 200]); });
+      e => { pending--; loadStatus(); showMsg('✖ NOT SAVED ' + label + ': ' + (e.message || e), false); if (navigator.vibrate) navigator.vibrate([200, 100, 200]); });
   }
 
   function doOut(code, company) {
@@ -208,6 +240,8 @@
     if (!rec.name) return showMsg('Please fill in Name first.', false);
     if (!rec.company) return showMsg('Please type the company name.', false);
     try { localStorage.setItem('lastName', rec.name); } catch (e) {}
+    setLocal(code, { status: 'OUT', barcode: code, type: rec.type, name: rec.name, company: company, timeOut: nowText() });
+    if (ST && rec.type) ST.types[code] = rec.type;
     saveBg({ action: 'checkOut', rec: rec }, code + ' → ' + company);
   }
 
@@ -257,16 +291,19 @@
 
   function doRefillSend(code) {
     const co = curRefill();
+    setLocal(code, { status: 'REFILL', barcode: code, type: val('type'), refillCo: co, sent: nowText() });
     saveBg({ action: 'sendRefill', rec: { barcode: code, type: val('type'), company: co } }, code + ' → refill ' + co);
   }
 
   function doRefillBack(code) {
+    setLocal(code, null);
     saveBg({ action: 'receiveRefill', barcode: code }, code + ' back from refill');
   }
 
   function doIn(code) {
     const by = val('returnedBy');
     if (!by) return showMsg('Please fill Returned by.', false);
+    setLocal(code, null);
     saveBg({ action: 'checkIn', barcode: code, returnedBy: by }, code + ' check in');
   }
 
@@ -296,6 +333,8 @@
   }
 
   renderModeBar();
+  loadStatus();
+  setInterval(() => { if (!pending) loadStatus(); }, 30000);
   startScanner();
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 </script>
