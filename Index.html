@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html>
+<head>
+<title>OGP Cylinder Log</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+<style>
+  body { font-family: Arial, sans-serif; margin: 0; padding: 12px; background: #f4f6f9; }
+  h2 { margin: 4px 0 12px; font-size: 20px; color: #1f3864; }
+  #reader { width: 100%; max-width: 420px; margin: auto; border-radius: 8px; overflow: hidden; }
+  .card { background: #fff; border-radius: 8px; padding: 14px; margin-top: 12px; box-shadow: 0 1px 3px rgba(0,0,0,.15); }
+  label { display: block; font-size: 13px; color: #555; margin-top: 10px; }
+  input, select { width: 100%; padding: 10px; font-size: 16px; box-sizing: border-box; border: 1px solid #ccc; border-radius: 6px; }
+  button { width: 100%; padding: 14px; font-size: 17px; border: 0; border-radius: 6px; margin-top: 14px; color: #fff; }
+  .out { background: #c55a11; } .in { background: #548235; } .grey { background: #7f7f7f; }
+  .badge { display: inline-block; padding: 4px 10px; border-radius: 12px; color: #fff; font-weight: bold; }
+  #msg { margin-top: 12px; padding: 10px; border-radius: 6px; display: none; }
+  .ok { background: #e2efda; color: #375623; } .err { background: #fbe5d6; color: #843c0c; }
+  .row { display: flex; gap: 8px; } .row input { flex: 1; } .row button { width: auto; margin-top: 0; padding: 0 14px; }
+</style>
+</head>
+<body>
+<h2>OGP Cylinder Log</h2>
+<div id="reader"></div>
+
+<div class="card">
+  <label>Or type barcode manually</label>
+  <div class="row">
+    <input id="manual" placeholder="Barcode">
+    <button class="grey" onclick="handleScan(document.getElementById('manual').value)">Go</button>
+  </div>
+</div>
+
+<div id="panel" class="card" style="display:none"></div>
+<div id="msg"></div>
+
+<script>
+  // ↓↓↓ PASTE YOUR APPS SCRIPT WEB APP URL (ends in /exec) BETWEEN THE QUOTES ↓↓↓
+ const API_URL = 'https://script.google.com/macros/s/AKfycbw0Igwe.../exec';
+
+  function api(payload, onOk, onErr) {
+    fetch(API_URL, { method: 'POST', body: JSON.stringify(payload) })
+      .then(r => r.json())
+      .then(j => j.ok ? onOk(j.data) : onErr(new Error(j.error)))
+      .catch(e => onErr(new Error('Connection failed - check signal / API_URL')));
+  }
+
+  const COMPANIES = ['Ops', 'Mtac', 'Oceancare', 'Mgs', 'TnE', 'Insultec', 'Others'];
+  const TYPES = ['Oxygen', 'Nitrogen', 'Acetylene', 'Argon', 'CO2', 'Compressed Air', 'Breathing Air (SCBA)', 'Other'];
+  let scanner, busy = false;
+
+  function startScanner() {
+    const F = Html5QrcodeSupportedFormats;
+    scanner = new Html5Qrcode('reader', {
+      formatsToSupport: [F.DATA_MATRIX, F.QR_CODE, F.CODE_128],
+      experimentalFeatures: { useBarCodeDetectorIfSupported: true }
+    });
+    scanner.start({ facingMode: 'environment' },
+      { fps: 15, qrbox: { width: 240, height: 240 }, videoConstraints: { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1080 }, focusMode: 'continuous' } },
+      text => handleScan(text), () => {})
+      .catch(e => showMsg('Camera error: ' + e + ' (use manual entry)', false));
+  }
+
+  function handleScan(code) {
+    code = (code || '').trim();
+    if (!code || busy) return;
+    busy = true;
+    if (navigator.vibrate) navigator.vibrate(100);
+    try { scanner.pause(true); } catch (e) {}
+    api({ action: 'lookup', code: code }, showPanel, err);
+  }
+
+  function showPanel(r) {
+    const p = document.getElementById('panel');
+    p.style.display = 'block';
+    if (r.status === 'OUT') {
+      p.innerHTML = `
+        <span class="badge out">CURRENTLY OUT</span>
+        <p><b>${r.barcode}</b> – ${r.type}<br>${r.name}, ${r.company}<br>Out since: ${r.timeOut}</p>
+        <label>Returned by</label><input id="returnedBy" value="${r.name}">
+        <small style="color:#888">Change if someone else is returning it</small>
+        <button class="in" onclick="doIn('${r.barcode}')">CHECK IN (Return)</button>
+        <button class="grey" onclick="reset()">Cancel</button>`;
+    } else {
+      const types = (r.type && !TYPES.includes(r.type)) ? [r.type, ...TYPES] : TYPES;
+      const lastCo = localStorage.getItem('lastCompany') || '';
+      const coIsList = COMPANIES.includes(lastCo) && lastCo !== 'Others';
+      const coOpts = '<option value="">-- Select company --</option>' +
+        COMPANIES.map(c => `<option ${(coIsList && c === lastCo) || (!coIsList && lastCo && c === 'Others') ? 'selected' : ''}>${c}</option>`).join('');
+      const opts = types.map(t => `<option ${t === r.type ? 'selected' : ''}>${t}</option>`).join('');
+      p.innerHTML = `
+        <span class="badge in">IN STORE</span>
+        <p><b>${r.barcode}</b>${r.raw && r.raw !== r.barcode ? `<br><small style="color:#888;word-break:break-all">Scanned: ${r.raw}</small>` : ''}</p>
+        <label>Cylinder Type</label><select id="type">${opts}</select>
+        <label>Name</label><input id="name" value="${localStorage.getItem('lastName') || ''}">
+        <label>Company</label><select id="companySel" onchange="toggleOther()">${coOpts}</select>
+        <input id="companyOther" placeholder="Type company name" style="margin-top:8px;display:${!coIsList && lastCo ? 'block' : 'none'}" value="${!coIsList ? lastCo : ''}">
+        <button class="out" onclick="doOut('${r.barcode}')">CHECK OUT</button>
+        <button class="grey" onclick="reset()">Cancel</button>`;
+    }
+  }
+
+  function doOut(code) {
+    const sel = val('companySel');
+    const company = sel === 'Others' ? val('companyOther') : sel;
+    const rec = { barcode: code, type: val('type'), name: val('name'), company: company };
+    if (!rec.name || !rec.company) return showMsg(sel === 'Others' ? 'Please type the company name.' : 'Please fill Name and Company.', false);
+    try { localStorage.setItem('lastName', rec.name); localStorage.setItem('lastCompany', rec.company); } catch (e) {}
+    api({ action: 'checkOut', rec: rec }, done, err);
+  }
+
+  function doIn(code) {
+    const by = val('returnedBy');
+    if (!by) return showMsg('Please fill Returned by.', false);
+    api({ action: 'checkIn', barcode: code, returnedBy: by }, done, err);
+  }
+
+  function toggleOther() {
+    const o = document.getElementById('companyOther');
+    o.style.display = val('companySel') === 'Others' ? 'block' : 'none';
+    if (o.style.display === 'block') o.focus();
+  }
+
+  function done(m) { showMsg('✔ ' + m, true); reset(); }
+  function err(e) { showMsg('✖ ' + (e.message || e), false); busy = false; try { scanner.resume(); } catch (x) {} }
+  function val(id) { return document.getElementById(id).value.trim(); }
+
+  function reset() {
+    document.getElementById('panel').style.display = 'none';
+    document.getElementById('manual').value = '';
+    busy = false;
+    try { scanner.resume(); } catch (e) {}
+  }
+
+  function showMsg(t, ok) {
+    const m = document.getElementById('msg');
+    m.textContent = t; m.className = ok ? 'ok' : 'err'; m.style.display = 'block';
+    setTimeout(() => m.style.display = 'none', 4000);
+  }
+
+  startScanner();
+</script>
+</body>
+</html>
