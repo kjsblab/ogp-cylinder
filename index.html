@@ -43,7 +43,7 @@
 
 <script>
   // ↓↓↓ PASTE YOUR APPS SCRIPT WEB APP URL (ends in /exec) BETWEEN THE QUOTES ↓↓↓
-  const API_URL = 'https://script.google.com/macros/s/AKfycbxB-aJtdcQOsY5WVCLLiqzRXkovSwkD7j9q356TvL9Z_fbFJA5tGAmmVVf116VuEePvYQ/exec';
+  const API_URL = 'https://script.google.com/macros/s/AKfycbyAHdko1tVdythAsbkcw01Mmt7w6xU_9FnIGvvLWEqsRNgYmX4FACahukEzUa1M3gUACA/exec';
 
   function api(payload, onOk, onErr) {
     fetch(API_URL, { method: 'POST', body: JSON.stringify(payload) })
@@ -61,7 +61,9 @@
 
   async function startScanner() {
     const box = document.getElementById('reader');
-    box.innerHTML = '<video id="vid" playsinline muted autoplay style="width:100%;height:38vh;object-fit:cover;display:block;background:#000"></video>' +
+    box.style.position = 'relative'; box.style.overflow = 'hidden';
+    box.innerHTML = '<div style="position:absolute;left:50%;top:19vh;width:30vh;height:30vh;transform:translate(-50%,-50%);border:3px solid rgba(255,255,255,.85);border-radius:10px;box-shadow:0 0 0 2000px rgba(0,0,0,.25);pointer-events:none;z-index:2"></div>' +
+      '<video id="vid" playsinline muted autoplay style="width:100%;height:38vh;object-fit:cover;display:block;background:#000"></video>' +
       '<div id="scanStatus" style="text-align:center;color:#666;font-size:13px;padding:6px">Starting scanner...</div>';
     video = document.getElementById('vid');
     try {
@@ -82,12 +84,37 @@
         if (sup.includes('data_matrix')) detector = new BarcodeDetector({ formats: FORMATS });
       }
     } catch (e) {}
-    // 2) fallback for iPhone / PC / Samsung Internet: ZXing engine (try several CDN paths)
+    // 2) iPhone / PC / Samsung Internet: ZXing engine called DIRECTLY with fast settings
+    if (!detector) {
+      const zurls = [
+        'https://cdn.jsdelivr.net/npm/zxing-wasm@2/dist/es/reader/index.js',
+        'https://cdn.jsdelivr.net/npm/zxing-wasm@1/dist/es/reader/index.js'
+      ];
+      for (const u of zurls) {
+        try {
+          const m = await import(u);
+          const read = m.readBarcodes || m.readBarcodesFromImageData;
+          if (!read) continue;
+          // tested on real Draeger labels: default tryHarder/tryRotate are needed and still only a few ms
+          const opts = { formats: ['DataMatrix', 'QRCode'], maxNumberOfSymbols: 1 };
+          detector = {
+            detect: async (cv) => {
+              const img = cv.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, cv.width, cv.height);
+              const r = await read(img, opts);
+              return r.filter(x => x.text && x.isValid !== false).map(x => ({ rawValue: x.text }));
+            }
+          };
+          engine = 'ZXing fast';
+          fastZ = true;
+          break;
+        } catch (e) { lastErr = e; }
+      }
+    }
+    // 3) last fallback: barcode-detector polyfill
     if (!detector) {
       const urls = [
         'https://cdn.jsdelivr.net/npm/barcode-detector@2/dist/es/pure.min.js',
-        'https://cdn.jsdelivr.net/npm/barcode-detector@2/+esm',
-        'https://unpkg.com/barcode-detector@2/dist/es/pure.min.js'
+        'https://cdn.jsdelivr.net/npm/barcode-detector@2/+esm'
       ];
       for (const u of urls) {
         try {
@@ -107,7 +134,7 @@
     scanLoop();
   }
 
-  let engine = 'built-in', lastErr = null, scanCount = 0;
+  let engine = 'built-in', lastErr = null, scanCount = 0, fastZ = false;
   const canvas = document.createElement('canvas');
   function setStatus(t, bad) {
     const s = document.getElementById('scanStatus');
@@ -117,18 +144,21 @@
   async function scanLoop() {
     if (!busy && video && video.readyState >= 2) {
       try {
-        // grab the current frame onto a canvas (works on more browsers than passing the video)
+        // grab only the CENTRE of the frame, scaled down - much faster to decode
         const w = video.videoWidth, hh = video.videoHeight;
         if (w && hh) {
-          canvas.width = w; canvas.height = hh;
-          canvas.getContext('2d').drawImage(video, 0, 0, w, hh);
+          const side = Math.min(w, hh) * 0.8;            // centre square, 80% of the short edge
+          const sx = (w - side) / 2, sy = (hh - side) / 2;
+          const out = Math.min(side, fastZ ? 640 : 900);    // smaller = faster on iPhone
+          canvas.width = out; canvas.height = out;
+          canvas.getContext('2d', { willReadFrequently: true }).drawImage(video, sx, sy, side, side, 0, 0, out, out);
         }
         const res = await detector.detect(w && hh ? canvas : video);
-        if (++scanCount % 20 === 0 && !(res && res.length)) setStatus('Scanning... (' + engine + ') move closer / tilt to avoid glare');
+        if (++scanCount % 50 === 0 && !(res && res.length)) setStatus('Scanning... (' + engine + ') move closer / tilt to avoid glare');
         if (res && res.length) handleScan(res[0].rawValue);
       } catch (e) { setStatus('Scan error: ' + e.message, true); }
     }
-    setTimeout(scanLoop, 300);
+    setTimeout(scanLoop, 120);
   }
 
   // ---------- Local status cache (instant scans) ----------
@@ -203,16 +233,15 @@
         <label>Cylinder Type</label><select id="type">${opts}</select>
         ${curMode() === 'checkout' ? `
         <label>Name</label><input id="name" value="${localStorage.getItem('lastName') || ''}">
-        <label>Tap company to CHECK OUT</label>
+        <label>Company</label>
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:4px">
-          ${COMPANIES.filter(c => c !== 'Others').map(c => `<button type="button" class="out" style="margin-top:0;padding:16px"
-             onclick="doOut('${r.barcode}','${c}')">${c}</button>`).join('')}
-          <button type="button" class="grey" style="margin-top:0;padding:16px" onclick="showOther()">Others…</button>
+          ${COMPANIES.filter(c => c !== 'Others').map(c => `<button type="button" class="cbtn" data-co="${c}" onclick="pickCo('${c}')"
+             style="margin-top:0;padding:16px;background:${c === curCo() ? '#c55a11' : '#d0d7e1'};color:${c === curCo() ? '#fff' : '#333'}">${c}</button>`).join('')}
+          <button type="button" class="cbtn" data-co="Others" onclick="pickCo('Others')"
+             style="margin-top:0;padding:16px;background:${isOther() ? '#c55a11' : '#d0d7e1'};color:${isOther() ? '#fff' : '#333'}">Others…</button>
         </div>
-        <div id="otherBox" style="display:none">
-          <input id="companyOther" placeholder="Type company name" style="margin-top:10px">
-          <button class="out" onclick="doOut('${r.barcode}', val('companyOther'))">CHECK OUT</button>
-        </div>` : `
+        <input id="companyOther" placeholder="Type company name" style="margin-top:10px;display:${isOther() ? 'block' : 'none'}" value="${isOther() ? curCo() : ''}">
+        <button class="out" onclick="doOut('${r.barcode}')">CHECK OUT</button>` : `
         <label>Refill company</label>
         <div class="row" style="margin-top:4px">
           ${REFILL_COS.map(c => `<button type="button" class="rbtn" data-co="${c}" onclick="pickRefill('${c}')"
@@ -234,20 +263,42 @@
       e => { pending--; loadStatus(); showMsg('✖ NOT SAVED ' + label + ': ' + (e.message || e), false); if (navigator.vibrate) navigator.vibrate([200, 100, 200]); });
   }
 
-  function doOut(code, company) {
+  // ---- Company: tap to select (stays selected), then CHECK OUT ----
+  let coChoice = null;
+  function curCo() {
+    if (coChoice !== null) return coChoice;
+    try { coChoice = localStorage.getItem('lastCompany') || ''; } catch (e) { coChoice = ''; }
+    return coChoice;
+  }
+  function isOther() { const c = curCo(); return c !== '' && !COMPANIES.includes(c) || c === 'Others'; }
+  function pickCo(c) {
+    const box = document.getElementById('companyOther');
+    if (c === 'Others') {
+      coChoice = 'Others';
+      box.style.display = 'block'; box.value = ''; box.focus();
+    } else {
+      coChoice = c;
+      box.style.display = 'none';
+      try { localStorage.setItem('lastCompany', c); } catch (e) {}
+    }
+    document.querySelectorAll('.cbtn').forEach(b => {
+      const on = b.dataset.co === c;
+      b.style.background = on ? '#c55a11' : '#d0d7e1';
+      b.style.color = on ? '#fff' : '#333';
+    });
+  }
+
+  function doOut(code) {
+    let company = curCo();
+    if (isOther()) company = val('companyOther');
     company = (company || '').trim();
     const rec = { barcode: code, type: val('type'), name: val('name'), company: company };
     if (!rec.name) return showMsg('Please fill in Name first.', false);
-    if (!rec.company) return showMsg('Please type the company name.', false);
-    try { localStorage.setItem('lastName', rec.name); } catch (e) {}
+    if (!rec.company || rec.company === 'Others') return showMsg('Please select or type a company.', false);
+    try { localStorage.setItem('lastName', rec.name); if (isOther()) { coChoice = company; localStorage.setItem('lastCompany', company); } } catch (e) {}
     setLocal(code, { status: 'OUT', barcode: code, type: rec.type, name: rec.name, company: company, timeOut: nowText() });
     if (ST && rec.type) ST.types[code] = rec.type;
     saveBg({ action: 'checkOut', rec: rec }, code + ' → ' + company);
-  }
-
-  function showOther() {
-    document.getElementById('otherBox').style.display = 'block';
-    document.getElementById('companyOther').focus();
   }
 
   // ---- Mode: CHECK OUT or REFILL (stays until changed) ----
@@ -332,6 +383,10 @@
     clearTimeout(window._mt); window._mt = setTimeout(() => m.style.display = 'none', ok ? 4000 : 10000);
   }
 
+  // Bluetooth scanner (keyboard mode) or typing: Enter = Go
+  document.getElementById('manual').addEventListener('keydown', e => {
+    if (e.key === 'Enter') { e.preventDefault(); handleScan(e.target.value); e.target.value = ''; }
+  });
   renderModeBar();
   loadStatus();
   setInterval(() => { if (!pending) loadStatus(); }, 30000);
