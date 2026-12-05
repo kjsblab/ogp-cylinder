@@ -53,7 +53,7 @@
   }
 
   const COMPANIES = ['Ops', 'Mtac', 'Oceancare', 'Mgs', 'TnE', 'Insultec', 'Others'];
-  const TYPES = ['Oxygen', 'Nitrogen', 'Acetylene', 'Argon', 'CO2', 'Compressed Air', 'Breathing Air (SCBA)', 'Other'];
+  const TYPES = ['3L 300 bar', '6L 300 bar', '6.8L 300 bar', '9L 300 bar'];
   let scanner, busy = false;
 
   let detector = null, video = null;
@@ -171,8 +171,8 @@
   function typeFromDraeger(raw) {
     const f = raw.replace(/#$/, '').split(';');
     if (f.length < 10) return '';
-    const vol = f[8].replace(',', '.').trim(), bar = f[9].trim();
-    return (vol && bar) ? vol + 'L ' + bar + 'bar Air' : '';
+    const vol = parseFloat(f[8].replace(',', '.')), bar = parseInt(f[9], 10);
+    return (vol && bar) ? vol + 'L ' + bar + ' bar' : '';      // e.g. 3,0 -> "3L 300 bar", 6,8 -> "6.8L 300 bar"
   }
   function localLookup(raw) {
     raw = String(raw).trim();
