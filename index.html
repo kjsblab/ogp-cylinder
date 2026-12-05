@@ -43,7 +43,7 @@
 
 <script>
   // ↓↓↓ PASTE YOUR APPS SCRIPT WEB APP URL (ends in /exec) BETWEEN THE QUOTES ↓↓↓
-  const API_URL = 'https://script.google.com/macros/s/AKfycbyAHdko1tVdythAsbkcw01Mmt7w6xU_9FnIGvvLWEqsRNgYmX4FACahukEzUa1M3gUACA/exec';
+  const API_URL = 'https://script.google.com/macros/s/AKfycbxB-aJtdcQOsY5WVCLLiqzRXkovSwkD7j9q356TvL9Z_fbFJA5tGAmmVVf116VuEePvYQ/exec';
 
   function api(payload, onOk, onErr) {
     fetch(API_URL, { method: 'POST', body: JSON.stringify(payload) })
@@ -191,13 +191,24 @@
     }
   }
 
+  // Save in background: free the scanner immediately, confirm when the server answers
+  let pending = 0;
+  function saveBg(payload, label) {
+    pending++;
+    reset();
+    showMsg('⏳ Saving ' + label + '...' + (pending > 1 ? ' (' + pending + ' in queue)' : ''), true);
+    api(payload,
+      m => { pending--; showMsg('✔ ' + m, true); },
+      e => { pending--; showMsg('✖ NOT SAVED ' + label + ': ' + (e.message || e), false); if (navigator.vibrate) navigator.vibrate([200, 100, 200]); });
+  }
+
   function doOut(code, company) {
     company = (company || '').trim();
     const rec = { barcode: code, type: val('type'), name: val('name'), company: company };
     if (!rec.name) return showMsg('Please fill in Name first.', false);
     if (!rec.company) return showMsg('Please type the company name.', false);
     try { localStorage.setItem('lastName', rec.name); } catch (e) {}
-    api({ action: 'checkOut', rec: rec }, done, err);
+    saveBg({ action: 'checkOut', rec: rec }, code + ' → ' + company);
   }
 
   function showOther() {
@@ -246,17 +257,17 @@
 
   function doRefillSend(code) {
     const co = curRefill();
-    api({ action: 'sendRefill', rec: { barcode: code, type: val('type'), company: co } }, done, err);
+    saveBg({ action: 'sendRefill', rec: { barcode: code, type: val('type'), company: co } }, code + ' → refill ' + co);
   }
 
   function doRefillBack(code) {
-    api({ action: 'receiveRefill', barcode: code }, done, err);
+    saveBg({ action: 'receiveRefill', barcode: code }, code + ' back from refill');
   }
 
   function doIn(code) {
     const by = val('returnedBy');
     if (!by) return showMsg('Please fill Returned by.', false);
-    api({ action: 'checkIn', barcode: code, returnedBy: by }, done, err);
+    saveBg({ action: 'checkIn', barcode: code, returnedBy: by }, code + ' check in');
   }
 
   function toggleOther() {
@@ -280,8 +291,8 @@
   function showMsg(t, ok) {
     const m = document.getElementById('msg');
     m.textContent = t; m.className = ok ? 'ok' : 'err'; m.style.display = 'block';
-    m.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    setTimeout(() => m.style.display = 'none', 4000);
+    if (!ok) m.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    clearTimeout(window._mt); window._mt = setTimeout(() => m.style.display = 'none', ok ? 4000 : 10000);
   }
 
   renderModeBar();
