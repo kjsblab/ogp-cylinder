@@ -211,6 +211,7 @@
         <span class="badge out">CURRENTLY OUT</span>
         <p><b>${r.barcode}</b> – ${r.type}<br>${r.name}, ${r.company}<br>Out since: ${r.timeOut}</p>
         <label>Returned by</label><input id="returnedBy" value="${r.name}">
+        <label>Pressure In (bar)</label><input id="pressIn" type="number" inputmode="numeric" min="0" max="350" placeholder="e.g. 280">
         <small style="color:#888">Change if someone else is returning it</small>
         <button class="in" onclick="doIn('${r.barcode}')">CHECK IN (Return)</button>
         <button class="grey" onclick="reset()">Cancel</button>`;
@@ -233,6 +234,7 @@
         <label>Cylinder Type</label><select id="type">${opts}</select>
         ${curMode() === 'checkout' ? `
         <label>Name</label><input id="name" value="${localStorage.getItem('lastName') || ''}">
+        <label>Pressure Out (bar)</label><input id="pressOut" type="number" inputmode="numeric" min="0" max="350" placeholder="e.g. 300">
         <label>Company</label>
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:4px">
           ${COMPANIES.filter(c => c !== 'Others').map(c => `<button type="button" class="cbtn" data-co="${c}" onclick="pickCo('${c}')"
@@ -292,7 +294,9 @@
     let company = curCo();
     if (isOther()) company = val('companyOther');
     company = (company || '').trim();
-    const rec = { barcode: code, type: val('type'), name: val('name'), company: company };
+    const pr = readPressure('pressOut');
+    if (pr.err) return showMsg(pr.err, false);
+    const rec = { barcode: code, type: val('type'), name: val('name'), company: company, pressureOut: pr.p };
     if (!rec.name) return showMsg('Please fill in Name first.', false);
     if (!rec.company || rec.company === 'Others') return showMsg('Please select or type a company.', false);
     try { localStorage.setItem('lastName', rec.name); if (isOther()) { coChoice = company; localStorage.setItem('lastCompany', company); } } catch (e) {}
@@ -351,11 +355,37 @@
     saveBg({ action: 'receiveRefill', barcode: code }, code + ' back from refill');
   }
 
+  const REFILL_BELOW = 230;   // bar - check-in pressure below this shows "Need to be refilled"
+
+  function readPressure(id) {
+    const t = val(id);
+    if (t === '') return { err: 'Please fill in the pressure (bar).' };
+    const p = Number(t);
+    if (!isFinite(p) || p < 0 || p > 350) return { err: 'Pressure must be between 0 and 350 bar.' };
+    return { p: p };
+  }
+
+  function popup(title, text) {
+    const d = document.createElement('div');
+    d.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:99;display:flex;align-items:center;justify-content:center;padding:20px';
+    d.innerHTML = `<div style="background:#fff;border-radius:12px;padding:22px;max-width:360px;width:100%;text-align:center;border-top:8px solid #c00000">
+        <div style="font-size:48px;line-height:1;color:#c00000;font-weight:bold">!</div>
+        <div style="font-size:22px;font-weight:bold;color:#c00000;margin:8px 0">${title}</div>
+        <div style="font-size:16px;color:#333">${text}</div>
+        <button style="background:#c00000;margin-top:16px">OK</button></div>`;
+    d.querySelector('button').onclick = () => d.remove();
+    document.body.appendChild(d);
+    if (navigator.vibrate) navigator.vibrate([300, 100, 300]);
+  }
+
   function doIn(code) {
     const by = val('returnedBy');
     if (!by) return showMsg('Please fill Returned by.', false);
+    const pr = readPressure('pressIn');
+    if (pr.err) return showMsg(pr.err, false);
     setLocal(code, null);
-    saveBg({ action: 'checkIn', barcode: code, returnedBy: by }, code + ' check in');
+    saveBg({ action: 'checkIn', barcode: code, returnedBy: by, pressureIn: pr.p }, code + ' check in');
+    if (pr.p < REFILL_BELOW) popup('Need to be refilled', code + ' returned at <b>' + pr.p + ' bar</b><br>(below ' + REFILL_BELOW + ' bar)');
   }
 
   function toggleOther() {
