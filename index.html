@@ -52,6 +52,11 @@
       .catch(e => onErr(new Error('Connection failed - check signal / API_URL')));
   }
 
+  // Self-service link: ...?self=1  -> only CHECK OUT / CHECK IN, no refill, records tagged [self]
+  const SELF = new URLSearchParams(location.search).has('self');
+  if (SELF) document.title = 'OGP Cylinder - Self Service';
+  const tagSelf = n => SELF ? n + ' [self]' : n;
+
   const COMPANIES = ['Ops', 'Mtac', 'Oceancare', 'Mgs', 'TnE', 'Insultec', 'SE', 'Others'];
   const TYPES = ['3L 300 bar', '6L 300 bar', '6.8L 300 bar', '9L 300 bar'];
   let scanner, busy = false;
@@ -73,6 +78,14 @@
       await video.play();
       // continuous autofocus where the phone supports it
       try { const t = stream.getVideoTracks()[0]; const c = t.getCapabilities ? t.getCapabilities() : {};
+            if (c.torch) {
+              let on = false;
+              const tb = document.createElement('button');
+              tb.type = 'button'; tb.textContent = '🔦 Light';
+              tb.style.cssText = 'position:absolute;right:8px;bottom:8px;z-index:3;width:auto;margin:0;padding:8px 12px;background:rgba(0,0,0,.6);font-size:14px';
+              tb.onclick = async () => { on = !on; try { await t.applyConstraints({ advanced: [{ torch: on }] }); tb.style.background = on ? '#c55a11' : 'rgba(0,0,0,.6)'; } catch (e) {} };
+              box.appendChild(tb);
+            }
             if (c.focusMode && c.focusMode.includes('continuous')) await t.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }); } catch (e) {}
     } catch (e) {
       return showMsg('Camera error: ' + e.message + ' (use manual entry)', false);
@@ -210,11 +223,16 @@
       p.innerHTML = `
         <span class="badge out">CURRENTLY OUT</span>
         <p><b>${r.barcode}</b> – ${r.type}<br>${r.name}, ${r.company}<br>Out since: ${r.timeOut}</p>
-        <label>Returned by</label><input id="returnedBy" value="${r.name}">
+        <label>Returned by</label><input id="returnedBy" value="${String(r.name || '').replace(' [self]', '')}">
         <label>Pressure In (bar)</label><input id="pressIn" type="number" inputmode="numeric" min="0" max="350" placeholder="e.g. 280">
         <small style="color:#888">Change if someone else is returning it</small>
         <button class="in" onclick="doIn('${r.barcode}')">CHECK IN (Return)</button>
         <button class="grey" onclick="reset()">Cancel</button>`;
+    } else if (r.status === 'REFILL' && SELF) {
+      p.innerHTML = `
+        <span class="badge" style="background:#2e75b6">AT REFILL</span>
+        <p><b>${r.barcode}</b><br>This cylinder is recorded as away for refill.<br>Please contact KJSB staff before taking it.</p>
+        <button class="grey" onclick="reset()">OK</button>`;
     } else if (r.status === 'REFILL') {
       p.innerHTML = `
         <span class="badge" style="background:#2e75b6">AT REFILL</span>
@@ -296,7 +314,7 @@
     company = (company || '').trim();
     const pr = readPressure('pressOut');
     if (pr.err) return showMsg(pr.err, false);
-    const rec = { barcode: code, type: val('type'), name: val('name'), company: company, pressureOut: pr.p };
+    const rec = { barcode: code, type: val('type'), name: tagSelf(val('name')), company: company, pressureOut: pr.p };
     if (!rec.name) return showMsg('Please fill in Name first.', false);
     if (!rec.company || rec.company === 'Others') return showMsg('Please select or type a company.', false);
     try { localStorage.setItem('lastName', rec.name); if (isOther()) { coChoice = company; localStorage.setItem('lastCompany', company); } } catch (e) {}
@@ -309,6 +327,7 @@
   let mode = null;
   function curMode() {
     if (mode) return mode;
+    if (SELF) return (mode = 'checkout');
     try { mode = localStorage.getItem('mode'); } catch (e) {}
     if (mode !== 'refill') mode = 'checkout';
     return mode;
@@ -320,6 +339,13 @@
     reset();
   }
   function renderModeBar() {
+    if (SELF) {
+      document.querySelector('h2').textContent = 'OGP Cylinder - Self Service';
+      document.getElementById('modeBar').innerHTML = '<div style="flex:1;background:#fff3cd;border-radius:8px;padding:12px;font-size:15px">' +
+        '<b>1.</b> Scan the square code on the cylinder label<br><b>2.</b> Taking out: fill Name, Pressure, tap your company, CHECK OUT<br>' +
+        '<b>3.</b> Returning: fill Pressure, tap CHECK IN</div>';
+      return;
+    }
     const m = curMode();
     const btn = (key, label, color) => `<button type="button" onclick="setMode('${key}')"
       style="flex:1;margin-top:0;padding:14px;font-weight:bold;background:${m === key ? color : '#d0d7e1'};color:${m === key ? '#fff' : '#333'}">${label}</button>`;
@@ -384,7 +410,7 @@
     const pr = readPressure('pressIn');
     if (pr.err) return showMsg(pr.err, false);
     setLocal(code, null);
-    saveBg({ action: 'checkIn', barcode: code, returnedBy: by, pressureIn: pr.p }, code + ' check in');
+    saveBg({ action: 'checkIn', barcode: code, returnedBy: tagSelf(by), pressureIn: pr.p }, code + ' check in');
     if (pr.p < REFILL_BELOW) popup('Need to be refilled', code + ' returned at <b>' + pr.p + ' bar</b><br>(below ' + REFILL_BELOW + ' bar)');
   }
 
